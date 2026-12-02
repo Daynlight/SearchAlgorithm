@@ -29,7 +29,7 @@
 #define DATA_DENSE_MIN_VAL -10
 #define DATA_DENSE_MAX_VAL 10
 
-#define NUM_QUERIES 40000000 
+#define NUM_QUERIES 399999000 
 
 #include "benchmark_struct/i_benchmark_struct.h"
 #include "benchmark_struct/bucket_search_benchmark.h"
