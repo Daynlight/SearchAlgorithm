@@ -22,23 +22,25 @@
 #include <indicators/progress_bar.hpp>
 
 #define DATA_FOLDER "data/"
-#define DATA_SIZE 10000000 
+#define DATA_SIZE 10000 
 #define DATA_MIN_VAL -20000000
 #define DATA_MAX_VAL 20000000
 
 #define DATA_DENSE_MIN_VAL -10
 #define DATA_DENSE_MAX_VAL 10
 
-#define NUM_QUERIES 10000000
+#define NUM_QUERIES 40000000 
 
 #include "benchmark_struct/i_benchmark_struct.h"
 #include "benchmark_struct/bucket_search_benchmark.h"
 #include "benchmark_struct/b_search_benchmark.h"
+#include "benchmark_struct/rmap.h"
 
 #include "benchmark_env/i_benchmark_env.h"
 #include "benchmark_env/linear_benchmark_env.h"
 #include "benchmark_env/steps_benchmark_env.h"
 #include "benchmark_env/outliner_benchmark_env.h"
+#include "benchmark_env/rdat.h"
 
 
 
@@ -179,12 +181,14 @@ int main(){
   benchmark_envs.emplace_back(std::make_unique<LinearBenchmarkEnv>());
   benchmark_envs.emplace_back(std::make_unique<StepsBenchmarkEnv>());
   benchmark_envs.emplace_back(std::make_unique<OutlinerBenchmarkEnv>());
+  benchmark_envs.emplace_back(std::make_unique<RDatBenchmarkEnv>());
 
 
   fmt::println(fg(fmt::color::yellow), "=== Creating Benchmark Structure ===");
   std::vector<std::unique_ptr<IBenchmarkStruct<double>>> benchmark_structures = {};
   benchmark_structures.emplace_back(std::make_unique<BenchmarkBSearch>());
   benchmark_structures.emplace_back(std::make_unique<BenchmarkBucketedSearch>());
+  benchmark_structures.emplace_back(std::make_unique<BenchmarkRmapSearch>());
 
 
   run(benchmark_structures, benchmark_envs);
