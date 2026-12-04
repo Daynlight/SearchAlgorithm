@@ -110,8 +110,8 @@ public:
       if (raw) for (long i = 0; i < n; ++i) star_r[i + 1] = data[i];
       else     for (long i = 0; i < n; ++i) star_r[i + 1] = (data[i] - off) * scl;
 
-      rMAP[0][0] = rMAP[0][1] = -1;
-      rmapBuild((int)n);
+      rmapInitTables();
+      rmapBuildNoModulo((int)n);
     }
 
     auto end_build = std::chrono::high_resolution_clock::now();

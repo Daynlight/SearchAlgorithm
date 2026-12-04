@@ -22,6 +22,15 @@
 
 
 
+struct alignas(32) BucketSegment {
+  double slope;
+  double intercept;
+  double lo;
+  double hi;
+};
+
+
+
 template<typename T>
 struct BucketIndex {
   T min_val{0};
@@ -30,10 +39,7 @@ struct BucketIndex {
   double range_span{1.0};
   double inv_span{1.0};
   
-  std::vector<double> slopes;
-  std::vector<double> intercepts;
-  std::vector<double> y_lo;
-  std::vector<double> y_hi;
+  std::vector<BucketSegment> segs;
   
   std::vector<long long> bucket_start;
   std::vector<long long> counts;
@@ -65,7 +71,7 @@ struct SortedDataset {
 
 
   inline long long find_segment(double val) const {
-    const long long num_segs = static_cast<long long>(bucket_index.slopes.size());
+    const long long num_segs = static_cast<long long>(bucket_index.segs.size());
     if (num_segs <= 1) return 0;
     if (val <= bucket_index.min_val) return 0;
     if (val >= bucket_index.max_val) return num_segs - 1;
@@ -81,12 +87,13 @@ struct SortedDataset {
 
 
   inline long long bucket_clasificator(double val) const {
-    const long long ns = static_cast<long long>(bucket_index.slopes.size());
+    const long long ns = static_cast<long long>(bucket_index.segs.size());
     long long seg = static_cast<long long>((val - bucket_index.min_val) * bucket_index.inv_span * ns);
     seg = seg < 0 ? 0 : (seg >= ns ? ns - 1 : seg);
-    double est = bucket_index.slopes[seg] * val + bucket_index.intercepts[seg];
-    const double lo = bucket_index.y_lo[seg];
-    const double hi = bucket_index.y_hi[seg];
+    const BucketSegment& sg = bucket_index.segs[seg];
+    double est = sg.slope * val + sg.intercept;
+    const double lo = sg.lo;
+    const double hi = sg.hi;
     est = est < lo ? lo : (est > hi ? hi : est);
     long long b = static_cast<long long>(est);
     const long long mb = static_cast<long long>(bucket_index.bucket_start.size()) - 2;
@@ -95,14 +102,15 @@ struct SortedDataset {
 
 
 
-#define CLASSIFY_FAST(val, num_segs, slopes_ptr, intercepts_ptr, max_b_idx, b_out) \
+#define CLASSIFY_FAST(val, num_segs, segs_ptr, max_b_idx, b_out) \
   do { \
     double v_ = (val); \
     double norm_ = (v_ - (bucket_index.min_val)) * (bucket_index.inv_span); \
     long long seg_ = static_cast<long long>(norm_ * (num_segs)); \
     seg_ = (seg_ < 0) ? 0 : (seg_ >= (num_segs) ? ((num_segs) - 1) : seg_); \
-    double est_ = (slopes_ptr)[seg_] * v_ + (intercepts_ptr)[seg_]; \
-    est_ = est_ < ylo_ptr[seg_] ? ylo_ptr[seg_] : (est_ > yhi_ptr[seg_] ? yhi_ptr[seg_] : est_); \
+    const BucketSegment& sg_ = (segs_ptr)[seg_]; \
+    double est_ = sg_.slope * v_ + sg_.intercept; \
+    est_ = est_ < sg_.lo ? sg_.lo : (est_ > sg_.hi ? sg_.hi : est_); \
     long long b_macro_ = static_cast<long long>(est_); \
     (b_out) = (b_macro_ < 0) ? 0 : (b_macro_ > (max_b_idx) ? (max_b_idx) : b_macro_); \
   } while(0)
@@ -156,10 +164,7 @@ struct SortedDataset {
       if (v > smax[s]) smax[s] = v;
     };
 
-    bucket_index.slopes.resize(num_segments);
-    bucket_index.intercepts.resize(num_segments);
-    bucket_index.y_lo.resize(num_segments);
-    bucket_index.y_hi.resize(num_segments);
+    bucket_index.segs.resize(num_segments);
 
     const double scale_to_buckets = static_cast<double>(num_buckets) / static_cast<double>(data_size);
     long long cumulative_elements = 0;
@@ -169,12 +174,13 @@ struct SortedDataset {
       cumulative_elements += seg_cnt_ptr[s];
       const double y_end = static_cast<double>(cumulative_elements) * scale_to_buckets;
 
-      bucket_index.y_lo[s] = y_start;
-      bucket_index.y_hi[s] = y_end;
+      BucketSegment& sg = bucket_index.segs[s];
+      sg.lo = y_start;
+      sg.hi = y_end;
 
       if (seg_cnt_ptr[s] == 0) {
-        bucket_index.slopes[s] = 0.0;
-        bucket_index.intercepts[s] = y_start;
+        sg.slope = 0.0;
+        sg.intercept = y_start;
         continue;
       };
 
@@ -183,11 +189,11 @@ struct SortedDataset {
       const double dx = x_last - x_first;
       if (dx > 1e-9) {
         const double slope = (y_end - y_start) / dx;
-        bucket_index.slopes[s] = slope;
-        bucket_index.intercepts[s] = y_start - slope * x_first;
+        sg.slope = slope;
+        sg.intercept = y_start - slope * x_first;
       } else {
-        bucket_index.slopes[s] = 0.0;
-        bucket_index.intercepts[s] = y_start;
+        sg.slope = 0.0;
+        sg.intercept = y_start;
       };
     };
   };
@@ -196,10 +202,7 @@ struct SortedDataset {
 
   inline void emplace_data_elements_in_buckets(long long data_size, long long num_buckets, long long num_segments){
     const double* __restrict d_ptr = data.data();
-    const double* __restrict slopes_ptr = bucket_index.slopes.data();
-    const double* __restrict intercepts_ptr = bucket_index.intercepts.data();
-    const double* __restrict ylo_ptr = bucket_index.y_lo.data();
-    const double* __restrict yhi_ptr = bucket_index.y_hi.data();
+    const BucketSegment* __restrict segs_ptr = bucket_index.segs.data();
     const long long max_b_idx = num_buckets - 1;
     
     bucket_index.bucket_start.assign(num_buckets + 1, 0);
@@ -210,14 +213,14 @@ struct SortedDataset {
     long long i = 0;
     for (; i <= data_size - 8; i += 8) {
       long long b0, b1, b2, b3, b4, b5, b6, b7;
-      CLASSIFY_FAST(d_ptr[i],   num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b0);
-      CLASSIFY_FAST(d_ptr[i+1], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b1);
-      CLASSIFY_FAST(d_ptr[i+2], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b2);
-      CLASSIFY_FAST(d_ptr[i+3], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b3);
-      CLASSIFY_FAST(d_ptr[i+4], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b4);
-      CLASSIFY_FAST(d_ptr[i+5], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b5);
-      CLASSIFY_FAST(d_ptr[i+6], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b6);
-      CLASSIFY_FAST(d_ptr[i+7], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b7);
+      CLASSIFY_FAST(d_ptr[i],   num_segments, segs_ptr, max_b_idx, b0);
+      CLASSIFY_FAST(d_ptr[i+1], num_segments, segs_ptr, max_b_idx, b1);
+      CLASSIFY_FAST(d_ptr[i+2], num_segments, segs_ptr, max_b_idx, b2);
+      CLASSIFY_FAST(d_ptr[i+3], num_segments, segs_ptr, max_b_idx, b3);
+      CLASSIFY_FAST(d_ptr[i+4], num_segments, segs_ptr, max_b_idx, b4);
+      CLASSIFY_FAST(d_ptr[i+5], num_segments, segs_ptr, max_b_idx, b5);
+      CLASSIFY_FAST(d_ptr[i+6], num_segments, segs_ptr, max_b_idx, b6);
+      CLASSIFY_FAST(d_ptr[i+7], num_segments, segs_ptr, max_b_idx, b7);
 
       start_ptr[b0]++; start_ptr[b1]++; start_ptr[b2]++; start_ptr[b3]++;
       start_ptr[b4]++; start_ptr[b5]++; start_ptr[b6]++; start_ptr[b7]++;
@@ -225,7 +228,7 @@ struct SortedDataset {
 
     for (; i < data_size; ++i) {
       long long b_id;
-      CLASSIFY_FAST(d_ptr[i], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b_id);
+      CLASSIFY_FAST(d_ptr[i], num_segments, segs_ptr, max_b_idx, b_id);
       start_ptr[b_id]++;
     };
 
@@ -239,10 +242,10 @@ struct SortedDataset {
     i = 0;
     for (; i <= data_size - 4; i += 4) {
       long long b0, b1, b2, b3;
-      CLASSIFY_FAST(d_ptr[i],   num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b0);
-      CLASSIFY_FAST(d_ptr[i+1], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b1);
-      CLASSIFY_FAST(d_ptr[i+2], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b2);
-      CLASSIFY_FAST(d_ptr[i+3], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b3);
+      CLASSIFY_FAST(d_ptr[i],   num_segments, segs_ptr, max_b_idx, b0);
+      CLASSIFY_FAST(d_ptr[i+1], num_segments, segs_ptr, max_b_idx, b1);
+      CLASSIFY_FAST(d_ptr[i+2], num_segments, segs_ptr, max_b_idx, b2);
+      CLASSIFY_FAST(d_ptr[i+3], num_segments, segs_ptr, max_b_idx, b3);
 
       items_ptr[--start_ptr[b0]] = i;
       items_ptr[--start_ptr[b1]] = i + 1;
@@ -252,7 +255,7 @@ struct SortedDataset {
 
     for (; i < data_size; ++i) {
       long long b_id;
-      CLASSIFY_FAST(d_ptr[i], num_segments, slopes_ptr, intercepts_ptr, max_b_idx, b_id);
+      CLASSIFY_FAST(d_ptr[i], num_segments, segs_ptr, max_b_idx, b_id);
       items_ptr[--start_ptr[b_id]] = i;
     };
   };
@@ -303,11 +306,11 @@ struct SortedDataset {
 
 
 
-  void build_index(long long num_buckets = 0, long long target_segment_size = 64) {
+  void build_index(long long num_buckets = 0, long long target_segment_size = 0) {
     if (data.empty()) return;
 
     const long long data_size = static_cast<long long>(data.size());
-    if (num_buckets == 0) num_buckets = data_size;
+    if (num_buckets == 0) num_buckets = std::max<long long>(1, data_size);
     
     long long num_segments = data_size / (target_segment_size == 0 ? 1 : target_segment_size);
     if (num_segments < 1000) num_segments = 1000;
@@ -327,10 +330,7 @@ struct SortedDataset {
 /// =================================== ///
   void clear() {
     data.clear();
-    bucket_index.slopes.clear();
-    bucket_index.intercepts.clear();
-    bucket_index.y_lo.clear();
-    bucket_index.y_hi.clear();
+    bucket_index.segs.clear();
     bucket_index.bucket_start.clear();
     bucket_index.counts.clear();
     bucket_index.keys.clear();
@@ -400,7 +400,7 @@ struct SortedDataset {
     fmt::print(fmt::fg(fmt::color::green),  "  Dataset Size:        {}\n", data.size());
     fmt::print(fmt::fg(fmt::color::yellow), "  Min / Max Value:     {:.4f} / {:.4f}\n", bucket_index.min_val, bucket_index.max_val);
     fmt::print(fmt::fg(fmt::color::yellow), "  Range Span:          {:.4f}\n", bucket_index.range_span);
-    fmt::print(fmt::fg(fmt::color::yellow), "  Segments Count:      {}\n", bucket_index.slopes.size());
+    fmt::print(fmt::fg(fmt::color::yellow), "  Segments Count:      {}\n", bucket_index.segs.size());
     fmt::print(fmt::fg(fmt::color::magenta), "  Total Buckets:       {}\n", bucket_index.bucket_start.size());
     fmt::print(fmt::fg(fmt::color::cyan) | fmt::emphasis::bold, "===============================================\n\n");
   };
@@ -449,7 +449,7 @@ struct SortedDataset {
 
   void graph_bucket_clasificator_terminal(int width = 80, int height = 24) const {
     const auto& index = bucket_index;
-    if (index.slopes.empty() || index.intercepts.empty() || index.bucket_start.size() < 2) {
+    if (index.segs.empty() || index.bucket_start.size() < 2) {
       fmt::print(fmt::fg(fmt::color::red), "Index is empty, cannot draw graph.\n");
       return;
     };
@@ -494,7 +494,7 @@ struct SortedDataset {
       };
     };
   
-    fmt::print(fmt::fg(fmt::color::cyan) | fmt::emphasis::bold, "\n=== Classifier Graph: bucket_clasificator(x) [Segments: {}] ===\n", index.slopes.size());
+    fmt::print(fmt::fg(fmt::color::cyan) | fmt::emphasis::bold, "\n=== Classifier Graph: bucket_clasificator(x) [Segments: {}] ===\n", index.segs.size());
   
     for (int r = 0; r < height; ++r) {
       double y_label_val = static_cast<double>(max_b_idx) * (height - 1 - r) / (height - 1);
@@ -509,4 +509,3 @@ struct SortedDataset {
     fmt::print(fmt::fg(fmt::color::cyan), "{:>12}{}\n\n", "", x_labels);
   };
 };
-

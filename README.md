@@ -43,6 +43,12 @@ vcpkg install --x-install-root=./vendor
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build && ./build/search
 ```
 
+### Profiling
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-DDEBUGMODE -g -O0" && cmake --build build && valgrind --tool=callgrind --callgrind-out-file=callgrind.out ./build/search && callgrind_annotate callgrind.out
+kcachegrind callgrind.out
+```
+
 
 
 ## Useage
