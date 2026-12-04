@@ -102,7 +102,7 @@ public:
 
   std::vector<double> prepare_testing_data() {
     const double rStart = 0.00001;
-    const double rStep  = 0.001;
+    const double rStep  = 0.00001;
     const int rTries    = static_cast<int>(4.0 / rStep);
     const int nrTries   = 1000;
 
